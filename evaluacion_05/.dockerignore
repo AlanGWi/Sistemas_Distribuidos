@@ -1,0 +1,8 @@
+*
+!requirements.txt
+!proto/
+!proto/servicio.proto
+!*.py
+!testing/
+testing/*
+!testing/test_dominio.py

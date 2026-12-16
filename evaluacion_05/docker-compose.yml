@@ -1,0 +1,79 @@
+name: pagos-ev5
+
+x-python: &python
+  build: .
+  networks: [sd_net]
+
+x-api: &api
+  <<: *python
+  command: uvicorn api:app --host 0.0.0.0 --port 8000
+  depends_on:
+    servidor: {condition: service_healthy}
+    rabbitmq: {condition: service_healthy}
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/salud', timeout=2)"]
+    interval: 3s
+    timeout: 4s
+    retries: 15
+
+services:
+  cliente:
+    <<: *python
+    command: sleep infinity
+    depends_on: [nginx]
+
+  nginx:
+    image: nginx:1.27-alpine
+    ports: ["127.0.0.1:${PUERTO_HTTP:-8080}:80"]
+    networks: [sd_net]
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      api1: {condition: service_healthy}
+      api2: {condition: service_healthy}
+
+  api1:
+    <<: *api
+    environment: {REPLICA: api1}
+
+  api2:
+    <<: *api
+    environment: {REPLICA: api2}
+
+  servidor:
+    <<: *python
+    command: python servidor_grpc.py
+    volumes: [saldos:/datos]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import grpc; grpc.channel_ready_future(grpc.insecure_channel('localhost:50051')).result(timeout=2)"]
+      interval: 5s
+      timeout: 4s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:4-management
+    hostname: rabbitmq
+    networks: [sd_net]
+    volumes: [mensajes:/var/lib/rabbitmq]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  worker:
+    <<: *python
+    command: python procesador.py
+    environment:
+      PAUSA_ANTES_ACK: "${PAUSA_ANTES_ACK:-3}"
+    depends_on:
+      servidor: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+
+networks:
+  sd_net:
+
+volumes:
+  saldos:
+  mensajes:
+
